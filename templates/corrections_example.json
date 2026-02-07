@@ -1,0 +1,21 @@
+{
+  "_comment": "Use this file to mark false positives or add missed PII",
+  "_instructions": "Copy this to data/review/corrections.json and edit",
+  "false_positives": [
+    {
+      "page_id": "example-page-id",
+      "entity_type": "PERSON",
+      "text": "Boston",
+      "reason": "This is a city name, not a person"
+    }
+  ],
+  "missed_pii": [
+    {
+      "page_id": "example-page-id",
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "john@example.com",
+      "location": "content",
+      "reason": "PII detection missed this email"
+    }
+  ]
+}
