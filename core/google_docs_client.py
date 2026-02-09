@@ -10,7 +10,7 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from models import GoogleDocContent
+from .models import GoogleDocContent
 
 
 logger = logging.getLogger(__name__)

@@ -6,8 +6,8 @@ from typing import List, Dict, Any
 from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 
-from models import PIIDetection
-from pii_patterns import PIIPatterns
+from .models import PIIDetection
+from .pii_patterns import PIIPatterns
 
 
 logger = logging.getLogger(__name__)

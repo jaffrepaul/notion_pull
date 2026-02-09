@@ -6,10 +6,14 @@ from typing import List, Dict, Any, Tuple
 from pathlib import Path
 from tqdm import tqdm
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import Config
-from models import NotionPage, PIIDetection, SanitizedPage, PIIMapping, SanitizationReport
-from pii_detector import PIIDetector
-from extract_notion import NotionExtractor
+
+from .models import NotionPage, PIIDetection, SanitizedPage, PIIMapping, SanitizationReport
+from .pii_detector import PIIDetector
+from .extract_notion import NotionExtractor
 
 
 logger = logging.getLogger(__name__)

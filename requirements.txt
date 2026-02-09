@@ -23,5 +23,8 @@ markdown==3.5.1
 colorama==0.4.6
 tqdm==4.66.1
 
+# Embeddings & Semantic Search
+sentence-transformers>=2.2.0
+
 # Testing
 pytest==7.4.3

@@ -6,10 +6,14 @@ from pathlib import Path
 from typing import List
 from tqdm import tqdm
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import Config
-from notion_api import NotionClient
-from google_docs_client import GoogleDocsClient
-from models import NotionPage
+
+from .notion_api import NotionClient
+from .google_docs_client import GoogleDocsClient
+from .models import NotionPage
 
 
 logger = logging.getLogger(__name__)
@@ -174,7 +178,7 @@ class NotionExtractor:
         pages = []
         for page_data in pages_data:
             # Reconstruct GoogleDocContent objects
-            from models import GoogleDocContent
+            from .models import GoogleDocContent
             google_docs = []
             for doc_data in page_data.get('google_docs', []):
                 google_docs.append(GoogleDocContent(

@@ -28,13 +28,13 @@ def test_config():
 
         # Test Notion API
         print("Testing Notion API connection...")
-        from notion_api import NotionClient
+        from core.notion_api import NotionClient
         notion_client = NotionClient(Config.NOTION_API_TOKEN)
         print("✅ Notion API connection successful\n")
 
         # Test Google Docs API
         print("Testing Google Docs API...")
-        from google_docs_client import GoogleDocsClient
+        from core.google_docs_client import GoogleDocsClient
         google_client = GoogleDocsClient(Config.GOOGLE_CREDENTIALS_PATH)
         print("✅ Google Docs API connection successful\n")
 
@@ -52,25 +52,25 @@ def test_config():
 
 def extract():
     """Extract content from Notion."""
-    from extract_notion import main as extract_main
+    from core.extract_notion import main as extract_main
     extract_main()
 
 
 def sanitize():
     """Sanitize extracted content."""
-    from sanitizer import main as sanitize_main
+    from core.sanitizer import main as sanitize_main
     sanitize_main()
 
 
 def review():
     """Generate review report."""
-    from generate_review import main as review_main
+    from core.generate_review import main as review_main
     review_main()
 
 
 def prepare():
     """Prepare LLM-ready output."""
-    from prepare_for_llm import main as prepare_main
+    from core.prepare_for_llm import main as prepare_main
     prepare_main()
 
 
@@ -147,6 +147,27 @@ def archive():
     print("You can now run a fresh extraction.")
 
 
+def embed():
+    """Generate embeddings for call content."""
+    from tools.embed_calls import embed_all_calls
+    embed_all_calls()
+
+
+def search(extra_args=None):
+    """Search calls semantically."""
+    import sys
+    # Temporarily replace sys.argv for search_calls argparse
+    if extra_args:
+        original_argv = sys.argv
+        sys.argv = ['search_calls.py'] + extra_args
+    try:
+        from tools.search_calls import main as search_main
+        search_main()
+    finally:
+        if extra_args:
+            sys.argv = original_argv
+
+
 def run_all():
     """Run the complete pipeline."""
     print("\n" + "="*60)
@@ -185,6 +206,8 @@ Commands:
   all       Run the complete pipeline (extract → sanitize → review)
   archive   Archive current data to timestamped folder
   clean     Delete all data (prompts for confirmation)
+  embed     Generate embeddings for semantic search
+  search    Search calls by natural language query
 
 Examples:
   python main.py test           # Test your setup
@@ -195,6 +218,8 @@ Examples:
   python main.py prepare        # Prepare LLM output (after review)
   python main.py archive        # Save current run before new extraction
   python main.py clean          # Delete all data to start fresh
+  python main.py embed          # Generate embeddings for semantic search
+  python main.py search "query" # Search calls by natural language
 
 Workflow:
   1. python main.py test        # Verify setup
@@ -209,7 +234,7 @@ Workflow:
 
     parser.add_argument(
         'command',
-        choices=['test', 'extract', 'sanitize', 'review', 'prepare', 'all', 'archive', 'clean'],
+        choices=['test', 'extract', 'sanitize', 'review', 'prepare', 'all', 'archive', 'clean', 'embed', 'search'],
         help='Command to execute'
     )
 
@@ -217,6 +242,12 @@ Workflow:
         '--skip-google-docs',
         action='store_true',
         help='Skip fetching Google Docs (extract command only)'
+    )
+
+    parser.add_argument(
+        'extra_args',
+        nargs='*',
+        help='Additional arguments for search command'
     )
 
     args = parser.parse_args()
@@ -234,10 +265,15 @@ Workflow:
         'all': run_all,
         'archive': archive,
         'clean': clean,
+        'embed': embed,
+        'search': search,
     }
 
     try:
-        commands[args.command]()
+        if args.command == 'search':
+            search(args.extra_args)
+        else:
+            commands[args.command]()
     except KeyboardInterrupt:
         print("\n\n⚠️  Operation cancelled by user")
         sys.exit(1)

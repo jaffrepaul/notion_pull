@@ -4,7 +4,7 @@ import re
 import logging
 from typing import List, Dict, Any, Optional
 from notion_client import Client
-from models import NotionPage
+from .models import NotionPage
 
 
 logger = logging.getLogger(__name__)

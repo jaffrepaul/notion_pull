@@ -5,7 +5,7 @@ A Python pipeline to extract content from Notion databases, automatically detect
 ## Features
 
 - **Notion Integration**: Extract pages, properties, and content from Notion databases
-- **Google Docs Support**: Automatically fetch and process linked Google Docs
+- **Google Docs Support**: Automatically fetch and process linked Google Docs (Gemini Notes)
 - **Automated PII Detection**: Using Microsoft Presidio + spaCy for accurate detection of:
   - Names (PERSON entities)
   - Email addresses
@@ -15,6 +15,29 @@ A Python pipeline to extract content from Notion databases, automatically detect
 - **Smart Sanitization**: Replace PII with consistent placeholders (`[PERSON_1]`, `[EMAIL_1]`)
 - **Review Interface**: Generate detailed reports for manual verification
 - **LLM-Ready Output**: Clean markdown files ready for copy/paste to any LLM
+
+## How PII Detection Works
+
+This pipeline uses two complementary technologies for accurate PII detection:
+
+**spaCy** (`en_core_web_lg` model):
+- The underlying NLP engine providing Named Entity Recognition (NER)
+- Uses a neural network trained on large text corpora to identify names (PERSON entities)
+- The "lg" (large) model (~500MB) provides better accuracy for unusual/international names
+
+**Microsoft Presidio**:
+- The PII detection framework that orchestrates the analysis
+- Combines spaCy's NER with pattern-based recognizers for structured PII (emails, phones, SSNs, credit cards)
+- Provides confidence scoring (0-1) for each detection
+- Offers a unified API and extensibility for custom recognizers
+
+```
+Text → Presidio AnalyzerEngine
+         ├── spaCy NER → detects names (PERSON)
+         └── Regex recognizers → detects emails, phones, SSNs, credit cards
+              ↓
+       Combined results with confidence scores
+```
 
 ## Prerequisites
 
@@ -80,8 +103,8 @@ This downloads the large English model (~500MB) needed for accurate name detecti
    https://www.notion.so/workspace/DATABASE_ID?v=...
    ```
 3. The `DATABASE_ID` is the 32-character code between your workspace name and the `?v=`
-   - Example: `https://notion.so/myworkspace/a1b2c3d4e5f67890a1b2c3d4e5f67890?v=...`
-   - Database ID = `a1b2c3d4e5f67890a1b2c3d4e5f67890`
+   - Example: `https://notion.so/myworkspace/YOUR_DATABASE_ID_HERE?v=...`
+   - Database ID = `YOUR_DATABASE_ID_HERE`
 
 #### Step 3: Share Database with Integration
 
@@ -146,7 +169,7 @@ Your Google Docs are private by default. You need to share them:
 1. Put all your transcription docs in one Google Drive folder
 2. Right-click the folder > **"Share"**
 3. Add the service account email (from step 3.2 above)
-   - Example: `notion-docs-reader@notion-pii-pipeline.iam.gserviceaccount.com`
+   - Example: `YOUR_SERVICE_ACCOUNT@YOUR_PROJECT.iam.gserviceaccount.com`
 4. Give **"Viewer"** access
 5. All docs in the folder are now accessible
 
@@ -168,8 +191,8 @@ Your Google Docs are private by default. You need to share them:
 
 2. Edit `.env` and add your credentials:
    ```bash
-   NOTION_API_TOKEN=secret_YOUR_ACTUAL_TOKEN_HERE
-   NOTION_DATABASE_ID=a1b2c3d4e5f67890a1b2c3d4e5f67890
+   NOTION_API_TOKEN=secret_YOUR_NOTION_TOKEN_HERE
+   NOTION_DATABASE_ID=YOUR_DATABASE_ID_HERE
    GOOGLE_CREDENTIALS_PATH=./google_credentials.json
    ```
 
@@ -190,6 +213,26 @@ ALL TESTS PASSED
 ```
 
 If you see errors, check the messages and verify your configuration.
+
+## Commands Reference
+
+| Command | Description |
+|---------|-------------|
+| `python main.py test` | Test configuration and API connections |
+| `python main.py extract` | Extract content from Notion database |
+| `python main.py sanitize` | Detect and sanitize PII in extracted content |
+| `python main.py review` | Generate review report for manual verification |
+| `python main.py prepare` | Prepare LLM-ready output files |
+| `python main.py all` | Run complete pipeline (extract → sanitize → review) |
+| `python main.py archive` | Archive current data to timestamped folder |
+| `python main.py clean` | Delete all data (prompts for confirmation) |
+| `python main.py embed` | Generate embeddings for semantic search |
+| `python main.py search "query"` | Search calls by natural language query |
+
+**Options:**
+| Flag | Description |
+|------|-------------|
+| `--skip-google-docs` | Skip fetching Google Docs (extract command only) |
 
 ## Usage
 
@@ -341,7 +384,7 @@ Access denied to document [DOC_ID]
 
 1. Open the Google Doc
 2. Click "Share"
-3. Add: `your-service-account@project.iam.gserviceaccount.com`
+3. Add: `YOUR_SERVICE_ACCOUNT@YOUR_PROJECT.iam.gserviceaccount.com`
 4. Give "Viewer" access
 
 ### spaCy Model Missing
@@ -362,7 +405,7 @@ python -m spacy download en_core_web_lg
 
 If many names are missed:
 
-1. Check confidence threshold in `sanitizer.py` (default: 0.5)
+1. Check confidence threshold in `core/sanitizer.py` (default: 0.5)
 2. Names in all lowercase might be missed
 3. Non-English names may have lower confidence
 4. Review the `review_report.md` and manually check
@@ -371,7 +414,7 @@ If many names are missed:
 
 ### Adjusting PII Detection Confidence
 
-Edit `sanitizer.py` and change:
+Edit `core/sanitizer.py` and change:
 
 ```python
 sanitizer = Sanitizer(min_confidence=0.3)  # Lower = more detections (more false positives)
@@ -387,27 +430,7 @@ python main.py extract --skip-google-docs
 
 ### Process Specific Pages
 
-Edit `extract_notion.py` to add filters in the database query.
-
-## Project Structure
-
-```
-notion_pull/
-├── main.py                    # Main orchestrator
-├── config.py                  # Configuration management
-├── models.py                  # Data models
-├── notion_client.py           # Notion API wrapper
-├── google_docs_client.py      # Google Docs API wrapper
-├── extract_notion.py          # Extraction logic
-├── pii_detector.py            # PII detection engine
-├── pii_patterns.py            # Custom PII patterns
-├── sanitizer.py               # Sanitization logic
-├── generate_review.py         # Review report generator
-├── prepare_for_llm.py         # LLM output generator
-├── requirements.txt           # Python dependencies
-├── .env.example               # Environment template
-└── README.md                  # This file
-```
+Edit `core/extract_notion.py` to add filters in the database query.
 
 ## Dependencies
 
@@ -424,8 +447,7 @@ notion_pull/
 
 ```
 ┌─────────────────┐
-│  Notion Database│
-│   (40 pages)    │
+│ Notion Database │
 └────────┬────────┘
          │
          ↓

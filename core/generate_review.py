@@ -6,8 +6,12 @@ from pathlib import Path
 from typing import List
 from datetime import datetime
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import Config
-from models import SanitizedPage
+
+from .models import SanitizedPage
 
 
 logger = logging.getLogger(__name__)
