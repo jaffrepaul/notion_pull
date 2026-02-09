@@ -1,13 +1,85 @@
 """Notion API client wrapper."""
 
 import re
+import time
 import logging
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Callable, TypeVar
+from functools import wraps
 from notion_client import Client
+from notion_client.errors import APIResponseError
 from .models import NotionPage
 
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar('T')
+
+# Retry configuration
+MAX_RETRIES = 3
+INITIAL_BACKOFF_SECONDS = 1.0
+BACKOFF_MULTIPLIER = 2.0
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+def retry_with_backoff(
+    max_retries: int = MAX_RETRIES,
+    initial_backoff: float = INITIAL_BACKOFF_SECONDS,
+    backoff_multiplier: float = BACKOFF_MULTIPLIER,
+) -> Callable:
+    """Decorator for retrying API calls with exponential backoff.
+
+    Args:
+        max_retries: Maximum number of retry attempts
+        initial_backoff: Initial backoff time in seconds
+        backoff_multiplier: Multiplier for each subsequent retry
+
+    Returns:
+        Decorated function with retry logic
+    """
+    def decorator(func: Callable[..., T]) -> Callable[..., T]:
+        @wraps(func)
+        def wrapper(*args, **kwargs) -> T:
+            last_exception = None
+            backoff = initial_backoff
+
+            for attempt in range(max_retries + 1):
+                try:
+                    return func(*args, **kwargs)
+                except APIResponseError as e:
+                    last_exception = e
+                    # Check if error is retryable
+                    if e.status not in RETRYABLE_STATUS_CODES:
+                        raise
+
+                    if attempt < max_retries:
+                        logger.warning(
+                            f"API error (status {e.status}), "
+                            f"retrying in {backoff:.1f}s (attempt {attempt + 1}/{max_retries})"
+                        )
+                        time.sleep(backoff)
+                        backoff *= backoff_multiplier
+                    else:
+                        logger.error(f"Max retries exceeded for API call")
+                        raise
+                except Exception as e:
+                    # For network errors or other transient issues
+                    last_exception = e
+                    if attempt < max_retries:
+                        logger.warning(
+                            f"Error: {e}, "
+                            f"retrying in {backoff:.1f}s (attempt {attempt + 1}/{max_retries})"
+                        )
+                        time.sleep(backoff)
+                        backoff *= backoff_multiplier
+                    else:
+                        raise
+
+            # Should not reach here, but just in case
+            if last_exception:
+                raise last_exception
+
+        return wrapper
+    return decorator
 
 
 class NotionClient:
@@ -38,17 +110,7 @@ class NotionClient:
 
         try:
             while has_more:
-                # Try the newer API first
-                if hasattr(self.client.databases, 'query'):
-                    response = self.client.databases.query(
-                        database_id=database_id,
-                        start_cursor=start_cursor
-                    )
-                else:
-                    # Fallback to direct API call
-                    response = self.client.databases.query(
-                        **{"database_id": database_id, "start_cursor": start_cursor}
-                    )
+                response = self._query_database_page(database_id, start_cursor)
 
                 pages.extend(response['results'])
                 has_more = response['has_more']
@@ -62,6 +124,14 @@ class NotionClient:
         except Exception as e:
             logger.error(f"Error querying database: {e}")
             raise
+
+    @retry_with_backoff()
+    def _query_database_page(self, database_id: str, start_cursor: Optional[str]) -> Dict[str, Any]:
+        """Query a single page of results from the database with retry logic."""
+        return self.client.databases.query(
+            database_id=database_id,
+            start_cursor=start_cursor
+        )
 
     def get_page_content(self, page_id: str) -> List[Dict[str, Any]]:
         """Retrieve all content blocks from a page.
@@ -79,10 +149,7 @@ class NotionClient:
 
         try:
             while has_more:
-                response = self.client.blocks.children.list(
-                    block_id=page_id,
-                    start_cursor=start_cursor
-                )
+                response = self._get_blocks_page(page_id, start_cursor)
 
                 blocks.extend(response['results'])
                 has_more = response['has_more']
@@ -93,6 +160,14 @@ class NotionClient:
         except Exception as e:
             logger.error(f"Error retrieving page content: {e}")
             raise
+
+    @retry_with_backoff()
+    def _get_blocks_page(self, block_id: str, start_cursor: Optional[str]) -> Dict[str, Any]:
+        """Get a single page of blocks with retry logic."""
+        return self.client.blocks.children.list(
+            block_id=block_id,
+            start_cursor=start_cursor
+        )
 
     def extract_text_from_blocks(self, blocks: List[Dict[str, Any]]) -> str:
         """Extract plain text from Notion blocks.
@@ -316,11 +391,9 @@ class NotionClient:
             plain_text_content=plain_text,
             google_docs=[],  # Will be populated by google_docs_client
             created_time=page.get('created_time'),
-            last_edited_time=page.get('last_edited_time')
+            last_edited_time=page.get('last_edited_time'),
+            _google_docs_urls=google_docs_urls  # Store URLs for later fetching
         )
-
-        # Store Google Docs URLs for later fetching
-        notion_page._google_docs_urls = google_docs_urls
 
         logger.info(f"Parsed page '{title}' with {len(blocks)} blocks, {len(google_docs_urls)} Google Docs links")
         return notion_page

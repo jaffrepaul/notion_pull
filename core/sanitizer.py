@@ -2,18 +2,21 @@
 
 import json
 import logging
-from typing import List, Dict, Any, Tuple
+import hashlib
+import os
+import re
+from collections import Counter
+from typing import List, Dict, Any, Tuple, Callable
 from pathlib import Path
 from tqdm import tqdm
 
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent))
-from config import Config
+from config import Config, SECURE_FILE_MODE
 
 from .models import NotionPage, PIIDetection, SanitizedPage, PIIMapping, SanitizationReport
 from .pii_detector import PIIDetector
+from .pii_patterns import COMMON_NAME_WORDS
 from .extract_notion import NotionExtractor
+from .utils import transform_dict_strings
 
 
 logger = logging.getLogger(__name__)
@@ -31,6 +34,8 @@ class Sanitizer:
         self.detector = PIIDetector(min_confidence=min_confidence)
         self.pii_mappings: Dict[str, PIIMapping] = {}
         self.placeholder_counters: Dict[str, int] = {}
+        # Cache for pre-compiled regex patterns (performance optimization)
+        self._compiled_patterns: Dict[str, 're.Pattern'] = {}
 
     def _get_placeholder(self, entity_type: str, original_value: str) -> str:
         """Get or create a placeholder for a PII value.
@@ -109,21 +114,13 @@ class Sanitizer:
 
         return sanitized
 
-    def _apply_global_replacements(self, text: str) -> str:
-        """Apply all known PII replacements globally to catch missed instances.
-
-        This is a post-processing step that ensures any names detected elsewhere
-        are also replaced in this text, even if the NER model missed them here.
-
-        Args:
-            text: Text to process
+    def _build_global_replacement_list(self) -> List[Tuple[str, str, 're.Pattern']]:
+        """Build and cache the list of global PII replacements.
 
         Returns:
-            Text with all known PII replaced
+            List of (original, placeholder, compiled_pattern) tuples
         """
         import re
-
-        result = text
 
         # Build a list of replacements including first/last names from full names
         replacements = []  # List of (original, placeholder) tuples
@@ -138,28 +135,10 @@ class Sanitizer:
                 replacements.append((original, placeholder))
 
                 # For multi-word names, also add individual parts
-                # This helps catch "Lazar" when "Lazar Nikolov" was detected elsewhere
                 parts = original.split()
                 if len(parts) >= 2:
-                    # Common words that are also names - skip these to avoid false positives
-                    common_name_words = {
-                        # Modal verbs and common verbs
-                        'will', 'may', 'can', 'ray', 'gun',
-                        # Common first names that are also words
-                        'grace', 'hope', 'joy', 'faith', 'max', 'mark',
-                        'april', 'june', 'august', 'ruby', 'jade', 'amber', 'jasper',
-                        'chase', 'hunter', 'mason', 'carter', 'cooper', 'tucker',
-                        'summer', 'autumn', 'winter', 'spring', 'dawn', 'eve',
-                        'bill', 'bob', 'don', 'pat', 'rob', 'ted', 'tom', 'ben',
-                        # Tech terms that might appear in compound detections
-                        'seer', 'spotlight', 'winston', 'pino', 'django', 'flask',
-                        'react', 'vue', 'node', 'deno', 'bun', 'repos', 'sdk',
-                        'tracing', 'debugging', 'logging', 'profiling', 'monitoring',
-                    }
                     for part in parts:
-                        # Skip very short parts and common words
-                        if len(part) >= 3 and part.lower() not in common_name_words:
-                            # Use the same placeholder as the full name
+                        if len(part) >= 3 and part.lower() not in COMMON_NAME_WORDS:
                             replacements.append((part, placeholder))
 
         # Sort by length (longest first) to avoid partial replacements
@@ -172,12 +151,37 @@ class Sanitizer:
             key = original.lower()
             if key not in seen:
                 seen.add(key)
-                unique_replacements.append((original, placeholder))
 
-        # Apply replacements
-        for original, placeholder in unique_replacements:
-            # Use word boundary matching
-            pattern = re.compile(r'\b' + re.escape(original) + r'\b', re.IGNORECASE)
+                # Pre-compile pattern (use cached if available)
+                if key not in self._compiled_patterns:
+                    self._compiled_patterns[key] = re.compile(
+                        r'\b' + re.escape(original) + r'\b',
+                        re.IGNORECASE
+                    )
+
+                unique_replacements.append((original, placeholder, self._compiled_patterns[key]))
+
+        return unique_replacements
+
+    def _apply_global_replacements(self, text: str) -> str:
+        """Apply all known PII replacements globally to catch missed instances.
+
+        This is a post-processing step that ensures any names detected elsewhere
+        are also replaced in this text, even if the NER model missed them here.
+
+        Args:
+            text: Text to process
+
+        Returns:
+            Text with all known PII replaced
+        """
+        result = text
+
+        # Get pre-built replacement list with compiled patterns
+        replacements = self._build_global_replacement_list()
+
+        # Apply replacements using pre-compiled patterns
+        for original, placeholder, pattern in replacements:
             result = pattern.sub(placeholder, result)
 
         return result
@@ -388,22 +392,7 @@ class Sanitizer:
         Returns:
             Dictionary with all strings processed
         """
-        result = {}
-        for key, value in data.items():
-            if isinstance(value, str):
-                result[key] = self._apply_global_replacements(value)
-            elif isinstance(value, dict):
-                result[key] = self._apply_global_to_dict(value)
-            elif isinstance(value, list):
-                result[key] = [
-                    self._apply_global_replacements(item) if isinstance(item, str)
-                    else self._apply_global_to_dict(item) if isinstance(item, dict)
-                    else item
-                    for item in value
-                ]
-            else:
-                result[key] = value
-        return result
+        return transform_dict_strings(data, self._apply_global_replacements)
 
     def save_sanitized_data(
         self,
@@ -426,16 +415,21 @@ class Sanitizer:
         logger.info(f"Saved {len(sanitized_pages)} sanitized pages to {output_file}")
 
         # Save PII mappings (KEEP SECURE - DO NOT SHARE)
+        # File is saved with restricted permissions (owner read/write only)
         mappings_file = Config.SANITIZED_DATA_DIR / 'pii_mappings.json'
         mappings_data = {
             placeholder: mapping.to_dict()
             for placeholder, mapping in self.pii_mappings.items()
         }
 
+        # Write with secure permissions
         with open(mappings_file, 'w', encoding='utf-8') as f:
             json.dump(mappings_data, f, indent=2, ensure_ascii=False)
 
-        logger.info(f"Saved PII mappings to {mappings_file}")
+        # Set restrictive permissions (owner read/write only)
+        os.chmod(mappings_file, SECURE_FILE_MODE)
+
+        logger.info(f"Saved PII mappings to {mappings_file} (mode: {oct(SECURE_FILE_MODE)})")
         logger.warning(
             f"WARNING: {mappings_file} contains original PII values. "
             "Keep this file secure and do NOT share it."
@@ -445,12 +439,12 @@ class Sanitizer:
         total_pii = sum(page.pii_count for page in sanitized_pages)
         pages_with_pii = sum(1 for page in sanitized_pages if page.pii_count > 0)
 
-        # Count by type
-        pii_by_type = {}
-        for page in sanitized_pages:
-            for detection in page.detections:
-                entity_type = detection.entity_type
-                pii_by_type[entity_type] = pii_by_type.get(entity_type, 0) + 1
+        # Count by type using Counter
+        pii_by_type = Counter(
+            detection.entity_type
+            for page in sanitized_pages
+            for detection in page.detections
+        )
 
         report = SanitizationReport(
             total_pages=len(sanitized_pages),

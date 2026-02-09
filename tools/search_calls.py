@@ -120,8 +120,8 @@ def interactive_search():
         print()
 
 
-def main():
-    """CLI entry point."""
+def _create_parser():
+    """Create the argument parser."""
     parser = argparse.ArgumentParser(
         description='Search calls semantically',
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -159,7 +159,17 @@ Examples:
         help='Run interactive search mode'
     )
 
-    args = parser.parse_args()
+    return parser
+
+
+def run_search(args_list: List[str]):
+    """Run search with provided arguments list.
+
+    Args:
+        args_list: List of command-line arguments
+    """
+    parser = _create_parser()
+    args = parser.parse_args(args_list)
 
     # Interactive mode
     if args.interactive:
@@ -187,6 +197,11 @@ Examples:
     response = input("\nNo query provided. Start interactive search? (y/n): ").strip().lower()
     if response in ('y', 'yes'):
         interactive_search()
+
+
+def main():
+    """CLI entry point."""
+    run_search(sys.argv[1:])
 
 
 if __name__ == '__main__':

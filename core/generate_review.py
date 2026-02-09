@@ -6,12 +6,9 @@ from pathlib import Path
 from typing import List
 from datetime import datetime
 
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import Config
 
-from .models import SanitizedPage
+from .models import SanitizedPage, PIIDetection
 
 
 logger = logging.getLogger(__name__)
@@ -44,7 +41,6 @@ class ReviewGenerator:
             pages_data = json.load(f)
 
         # Convert back to SanitizedPage objects
-        from models import PIIDetection
         pages = []
 
         for page_data in pages_data:

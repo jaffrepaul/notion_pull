@@ -1,7 +1,9 @@
 """PII detection using Microsoft Presidio."""
 
 import logging
-from typing import List, Dict, Any
+import hashlib
+from collections import Counter
+from typing import List, Dict, Any, Optional
 
 from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
 from presidio_analyzer.nlp_engine import NlpEngineProvider
@@ -11,6 +13,28 @@ from .pii_patterns import PIIPatterns
 
 
 logger = logging.getLogger(__name__)
+
+
+def _redact_for_log(text: str, max_len: int = 8) -> str:
+    """Redact PII for safe logging by showing only prefix and hash.
+
+    Args:
+        text: The PII text to redact
+        max_len: Maximum visible characters (prefix only)
+
+    Returns:
+        Redacted string like "John...[a1b2c3]"
+    """
+    if len(text) <= 3:
+        # Very short text - just show hash
+        text_hash = hashlib.sha256(text.encode()).hexdigest()[:6]
+        return f"[{text_hash}]"
+
+    # Show first few chars + hash
+    prefix_len = min(3, len(text))
+    prefix = text[:prefix_len]
+    text_hash = hashlib.sha256(text.encode()).hexdigest()[:6]
+    return f"{prefix}...[{text_hash}]"
 
 
 class PIIDetector:
@@ -55,11 +79,52 @@ class PIIDetector:
             )
             raise
 
+    def _add_pattern_matches(
+        self,
+        detections: List[PIIDetection],
+        matches: List[tuple],
+        entity_type: str,
+        confidence: float,
+        text: str,
+        location: str,
+        exact_match: bool = True
+    ):
+        """Add pattern matches to detections if not already found.
+
+        Args:
+            detections: Existing detection list to append to
+            matches: List of (match_text, start, end) tuples
+            entity_type: Type of entity (e.g., "EMAIL_ADDRESS", "PERSON")
+            confidence: Confidence score for these matches
+            text: Full text for context extraction
+            location: Location identifier
+            exact_match: If True, check exact position match; if False, check overlap
+        """
+        for match_text, start, end in matches:
+            # Check if already found
+            if exact_match:
+                already_found = any(d.start == start and d.end == end for d in detections)
+            else:
+                already_found = any(d.start <= start and d.end >= end for d in detections)
+
+            if not already_found:
+                context = PIIPatterns.get_context(text, start, end)
+                detection = PIIDetection(
+                    entity_type=entity_type,
+                    text=match_text,
+                    start=start,
+                    end=end,
+                    confidence=confidence,
+                    context=context,
+                    location=location
+                )
+                detections.append(detection)
+
     def detect_pii(
         self,
         text: str,
         location: str = "",
-        entities: List[str] = None
+        entities: Optional[List[str]] = None
     ) -> List[PIIDetection]:
         """Detect PII in text.
 
@@ -105,9 +170,10 @@ class PIIDetector:
                     result.entity_type,
                     entity_text
                 ):
+                    # Redact PII in log messages for security
                     logger.debug(
                         f"Skipping likely false positive: "
-                        f"{result.entity_type} = '{entity_text}'"
+                        f"{result.entity_type} = {_redact_for_log(entity_text)}"
                     )
                     continue
 
@@ -134,56 +200,21 @@ class PIIDetector:
         except Exception as e:
             logger.error(f"Error analyzing text: {e}")
 
-        # Also use custom regex patterns for emails (more reliable)
-        email_matches = PIIPatterns.find_emails(text)
-        for email, start, end in email_matches:
-            # Check if Presidio already found this
-            if not any(d.start == start and d.end == end for d in detections):
-                context = PIIPatterns.get_context(text, start, end)
-                detection = PIIDetection(
-                    entity_type="EMAIL_ADDRESS",
-                    text=email,
-                    start=start,
-                    end=end,
-                    confidence=1.0,  # Regex match is certain
-                    context=context,
-                    location=location
-                )
-                detections.append(detection)
+        # Add custom pattern matches using helper
+        self._add_pattern_matches(
+            detections, PIIPatterns.find_emails(text),
+            "EMAIL_ADDRESS", 1.0, text, location, exact_match=True
+        )
 
-        # Detect @ mentions (e.g., @Kyle Tryon)
-        at_mention_matches = PIIPatterns.find_at_mentions(text)
-        for mention, start, end in at_mention_matches:
-            # Check if Presidio already found this
-            if not any(d.start <= start and d.end >= end for d in detections):
-                context = PIIPatterns.get_context(text, start, end)
-                detection = PIIDetection(
-                    entity_type="PERSON",
-                    text=mention,
-                    start=start,
-                    end=end,
-                    confidence=0.95,  # High confidence for @ mentions
-                    context=context,
-                    location=location
-                )
-                detections.append(detection)
+        self._add_pattern_matches(
+            detections, PIIPatterns.find_at_mentions(text),
+            "PERSON", 0.95, text, location, exact_match=False
+        )
 
-        # Detect custom names that spaCy misses
-        custom_name_matches = PIIPatterns.find_custom_names(text)
-        for name, start, end in custom_name_matches:
-            # Check if Presidio already found this
-            if not any(d.start <= start and d.end >= end for d in detections):
-                context = PIIPatterns.get_context(text, start, end)
-                detection = PIIDetection(
-                    entity_type="PERSON",
-                    text=name,
-                    start=start,
-                    end=end,
-                    confidence=0.90,  # High confidence for custom list
-                    context=context,
-                    location=location
-                )
-                detections.append(detection)
+        self._add_pattern_matches(
+            detections, PIIPatterns.find_custom_names(text),
+            "PERSON", 0.90, text, location, exact_match=False
+        )
 
         logger.debug(
             f"Found {len(detections)} PII entities in text "
@@ -305,24 +336,21 @@ class PIIDetector:
                 'avg_confidence': 0
             }
 
-        # Count by type
-        by_type = {}
-        for detection in detections:
-            entity_type = detection.entity_type
-            by_type[entity_type] = by_type.get(entity_type, 0) + 1
+        # Count by type using Counter
+        by_type = Counter(d.entity_type for d in detections)
 
-        # Count by location
-        by_location = {}
-        for detection in detections:
-            location = detection.location.split('.')[0] if '.' in detection.location else detection.location
-            by_location[location] = by_location.get(location, 0) + 1
+        # Count by location (root location only)
+        by_location = Counter(
+            d.location.split('.')[0] if '.' in d.location else d.location
+            for d in detections
+        )
 
         # Average confidence
         avg_confidence = sum(d.confidence for d in detections) / len(detections)
 
         return {
             'total': len(detections),
-            'by_type': by_type,
-            'by_location': by_location,
+            'by_type': dict(by_type),
+            'by_location': dict(by_location),
             'avg_confidence': round(avg_confidence, 2)
         }
