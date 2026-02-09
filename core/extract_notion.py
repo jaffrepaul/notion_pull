@@ -6,9 +6,6 @@ from pathlib import Path
 from typing import List
 from tqdm import tqdm
 
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import Config
 
 from .notion_api import NotionClient

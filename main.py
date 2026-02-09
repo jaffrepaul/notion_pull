@@ -155,17 +155,8 @@ def embed():
 
 def search(extra_args=None):
     """Search calls semantically."""
-    import sys
-    # Temporarily replace sys.argv for search_calls argparse
-    if extra_args:
-        original_argv = sys.argv
-        sys.argv = ['search_calls.py'] + extra_args
-    try:
-        from tools.search_calls import main as search_main
-        search_main()
-    finally:
-        if extra_args:
-            sys.argv = original_argv
+    from tools.search_calls import run_search
+    run_search(extra_args or [])
 
 
 def run_all():

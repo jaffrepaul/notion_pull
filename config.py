@@ -8,6 +8,30 @@ from dotenv import load_dotenv
 # Load environment variables from .env file
 load_dotenv()
 
+# Directory permissions for sensitive data
+SECURE_DIR_MODE = 0o700  # Owner read/write/execute only
+SECURE_FILE_MODE = 0o600  # Owner read/write only
+
+# Default secure credentials location
+_DEFAULT_CREDENTIALS_PATH = Path.home() / '.config' / 'notion_pii' / 'credentials.json'
+
+# =============================================================================
+# NAMED CONSTANTS (avoid magic numbers)
+# =============================================================================
+
+# File name limits
+MAX_FILENAME_LENGTH = 50  # Maximum characters for generated filenames
+
+# PII detection settings
+DEFAULT_MIN_CONFIDENCE = 0.5  # Default minimum confidence for PII detection
+DEFAULT_CONTEXT_SIZE = 50  # Characters of context around detected PII
+
+# Content length thresholds
+SUBSTANTIAL_CONTENT_LENGTH = 500  # Content length indicating substantial engagement
+
+# Preview/truncation limits
+CONTENT_PREVIEW_LENGTH = 500  # Characters to show in content previews
+
 
 class Config:
     """Application configuration."""
@@ -16,8 +40,8 @@ class Config:
     NOTION_API_TOKEN = os.getenv('NOTION_API_TOKEN')
     NOTION_DATABASE_ID = os.getenv('NOTION_DATABASE_ID')
 
-    # Google Cloud Configuration
-    GOOGLE_CREDENTIALS_PATH = os.getenv('GOOGLE_CREDENTIALS_PATH', './google_credentials.json')
+    # Google Cloud Configuration - use secure default location
+    GOOGLE_CREDENTIALS_PATH = os.getenv('GOOGLE_CREDENTIALS_PATH', str(_DEFAULT_CREDENTIALS_PATH))
 
     # Logging
     LOG_LEVEL = os.getenv('LOG_LEVEL', 'INFO')
@@ -84,19 +108,33 @@ class Config:
 
     @classmethod
     def ensure_directories(cls):
-        """Create necessary directories if they don't exist."""
-        directories = [
-            cls.DATA_DIR,
+        """Create necessary directories if they don't exist.
+
+        Sensitive directories (raw, sanitized) are created with restricted
+        permissions (0o700) to prevent unauthorized access to PII data.
+        """
+        # Directories that may contain PII - use secure permissions
+        secure_directories = [
             cls.RAW_DATA_DIR,
             cls.SANITIZED_DATA_DIR,
+        ]
+
+        # Standard directories
+        standard_directories = [
+            cls.DATA_DIR,
             cls.REVIEW_DATA_DIR,
             cls.REVIEW_PAGES_DIR,
             cls.LLM_READY_DIR,
             cls.LLM_PAGES_DIR,
         ]
 
-        for directory in directories:
+        for directory in standard_directories:
             directory.mkdir(parents=True, exist_ok=True)
+
+        for directory in secure_directories:
+            directory.mkdir(parents=True, exist_ok=True, mode=SECURE_DIR_MODE)
+            # Ensure permissions are set correctly even if directory existed
+            directory.chmod(SECURE_DIR_MODE)
 
     @classmethod
     def setup_logging(cls):

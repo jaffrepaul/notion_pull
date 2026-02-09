@@ -28,6 +28,8 @@ class NotionPage:
     google_docs: List[GoogleDocContent] = field(default_factory=list)
     created_time: Optional[str] = None
     last_edited_time: Optional[str] = None
+    # Internal field for storing Google Doc URLs before fetching
+    _google_docs_urls: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""

@@ -1,10 +1,52 @@
 """Generate embeddings for call content using sentence-transformers."""
 
 import argparse
+import re
 from typing import List
 from tqdm import tqdm
 
 from .call_db import CallDatabase
+
+# Constants for embedding configuration
+MAX_EMBEDDING_CHARS = 2000  # Maximum characters for embedding input
+SENTENCE_BOUNDARY_PATTERN = re.compile(r'(?<=[.!?])\s+')
+
+
+def truncate_at_sentence_boundary(text: str, max_chars: int = MAX_EMBEDDING_CHARS) -> str:
+    """Truncate text at a sentence boundary to preserve meaning.
+
+    Args:
+        text: Text to truncate
+        max_chars: Maximum number of characters
+
+    Returns:
+        Truncated text ending at a sentence boundary when possible
+    """
+    if len(text) <= max_chars:
+        return text
+
+    # Find a sentence boundary before the limit
+    truncated = text[:max_chars]
+
+    # Look for the last sentence boundary in the truncated text
+    sentences = SENTENCE_BOUNDARY_PATTERN.split(truncated)
+
+    if len(sentences) <= 1:
+        # No sentence boundary found, just truncate at word boundary
+        last_space = truncated.rfind(' ')
+        if last_space > max_chars // 2:  # Only if we don't lose too much
+            return truncated[:last_space].rstrip()
+        return truncated.rstrip()
+
+    # Remove the last (potentially incomplete) sentence
+    complete_sentences = sentences[:-1]
+    result = '. '.join(complete_sentences)
+
+    # Make sure we end with proper punctuation
+    if result and result[-1] not in '.!?':
+        result += '.'
+
+    return result
 
 # Model is loaded lazily to avoid slow imports when not needed
 _model = None
@@ -85,10 +127,8 @@ def embed_all_calls(force: bool = False):
             if gdoc:
                 combined += f"\n\n{gdoc}"
 
-            # Truncate to model's max length (MiniLM handles ~256 tokens well)
-            # Approximate: 4 chars per token, so ~1000 chars is safe
-            if len(combined) > 2000:
-                combined = combined[:2000]
+            # Truncate at sentence boundary to preserve meaning
+            combined = truncate_at_sentence_boundary(combined, MAX_EMBEDDING_CHARS)
 
             texts.append(combined)
 

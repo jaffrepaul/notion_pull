@@ -5,7 +5,7 @@ import json
 import sqlite_vec
 from pathlib import Path
 from typing import List, Dict, Any, Optional
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import struct
 
 DATA_DIR = Path(__file__).parent.parent / "data"
@@ -306,7 +306,7 @@ class CallDatabase:
         self.conn.commit()
 
 
-def classify_call(content: str, gdoc_content: str = "", remarks: list = None) -> Dict[str, str]:
+def classify_call(content: str, gdoc_content: str = "", remarks: Optional[List[str]] = None) -> Dict[str, str]:
     """Classify a call based on its content and Remarks property.
 
     Returns dict with 'outcome' and 'intent' keys.

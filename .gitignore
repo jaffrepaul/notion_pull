@@ -4,9 +4,13 @@
 # Google Cloud credentials
 google_credentials.json
 *credentials*.json
+~/.config/notion_pii/
 
 # Data directories (contain PII)
 data/
+
+# PII mappings (sensitive - contains original PII)
+pii_mappings.json
 
 # Python
 __pycache__/
